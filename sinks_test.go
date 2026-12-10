@@ -177,6 +177,9 @@ func TestOneLine(t *testing.T) {
 		"  spaced  ":          "spaced",
 		"line\nbreak":         "line break",
 		"nope\x1b[2J\rhidden": "nope [2J hidden",
+		"ok\u202Ehidden":      "ok hidden",
+		"a\u200Bb":            "a b",
+		"\uFEFFnope":          "nope",
 		"\x1b\x1b":            "",
 		"":                    "",
 	}
@@ -197,6 +200,18 @@ func TestHTTPErrorStripsControls(t *testing.T) {
 		t.Errorf("error contains control characters: %q", err.Error())
 	}
 	if want := "HTTP 400 Bad Request: nope [2J hidden"; err.Error() != want {
+		t.Errorf("error = %q, want %q", err.Error(), want)
+	}
+
+	bidi := newCapture(t, http.StatusBadRequest, "{\"message\":\"ok\\u202Ehidden\"}")
+	err = (&Slack{Webhook: bidi.URL}).Send(context.Background(), Message{Body: "hi"})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.ContainsRune(err.Error(), '\u202E') {
+		t.Errorf("error contains a bidi override: %q", err.Error())
+	}
+	if want := "HTTP 400 Bad Request: ok hidden"; err.Error() != want {
 		t.Errorf("error = %q, want %q", err.Error(), want)
 	}
 
