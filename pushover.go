@@ -22,7 +22,13 @@ func (p *Pushover) Send(ctx context.Context, m Message) error {
 }
 
 func (p *Pushover) Preview(m Message) (string, error) {
-	safe := &Pushover{Token: redacted, User: redacted, URL: p.URL}
+	// Token and user are form fields. A password in the endpoint URL, as
+	// with a proxy in front of the API, is a secret too.
+	endpoint := p.URL
+	if u, err := url.Parse(p.URL); err == nil {
+		endpoint = u.Redacted()
+	}
+	safe := &Pushover{Token: redacted, User: redacted, URL: endpoint}
 	return previewRequest(safe.request, m)
 }
 

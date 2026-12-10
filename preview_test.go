@@ -49,6 +49,29 @@ func TestRunDryRun(t *testing.T) {
 	}
 }
 
+func TestPushoverPreviewRedactsURLUserinfo(t *testing.T) {
+	p := &Pushover{
+		Token: "app-s3cret",
+		User:  "user-s3cret",
+		URL:   "https://alice:hunter2@api.example.com/1/messages.json",
+	}
+	got, err := p.Preview(Message{Body: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"hunter2", "s3cret"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("preview leaks %q:\n%s", secret, got)
+		}
+	}
+	if !strings.Contains(got, "POST https://alice:xxxxx@api.example.com/1/messages.json\n") {
+		t.Errorf("preview = %s", got)
+	}
+	if !strings.Contains(got, "token=REDACTED&user=REDACTED") {
+		t.Errorf("preview = %s", got)
+	}
+}
+
 func TestPreviewDesktop(t *testing.T) {
 	d := newFakeDesktop()
 	d.goos = "darwin"
