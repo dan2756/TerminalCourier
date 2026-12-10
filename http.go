@@ -181,12 +181,13 @@ func (e *httpError) Error() string {
 	return fmt.Sprintf("HTTP %s: %s", status, oneLine(e.Detail))
 }
 
-// oneLine flattens s to a single line and drops control characters. Error
-// text from a server is printed to the terminal, and a status or body that
-// contains ESC or CR would otherwise rewrite the display.
+// oneLine flattens s to a single line and drops characters that would
+// change how the terminal displays it. Control characters (ESC, CR) can
+// rewrite the screen; format characters such as bidi overrides can
+// reorder the rest of the line.
 func oneLine(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return ' '
 		}
 		return r
