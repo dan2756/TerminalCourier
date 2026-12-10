@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestAppleScriptString(t *testing.T) {
@@ -75,6 +76,24 @@ func TestDesktopReplacesNUL(t *testing.T) {
 	}
 	if err := runCommand(context.Background(), "true", d.calls[0][1:]...); err != nil {
 		t.Errorf("running with these arguments: %v", err)
+	}
+}
+
+func TestDesktopTruncatesTitle(t *testing.T) {
+	d := newFakeDesktop()
+	title := strings.Repeat("ö", desktopLimit+10)
+	if err := d.Send(context.Background(), Message{Title: title, Body: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	got := d.calls[0][len(d.calls[0])-2]
+	if n := utf8.RuneCountInString(got); n != desktopLimit || !strings.HasSuffix(got, ellipsis) {
+		t.Errorf("title is %d characters, suffix %q", n, got[max(0, len(got)-8):])
+	}
+	if err := d.Send(context.Background(), Message{Title: "CI", Body: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.calls[1][len(d.calls[1])-2]; got != "CI" {
+		t.Errorf("short title = %q", got)
 	}
 }
 

@@ -52,6 +52,9 @@ func (d *Desktop) command(m Message) (string, []string, error) {
 	if title == "" {
 		title = "notify"
 	}
+	// The body cap keeps argv small; the title is an argument too, and a
+	// multi-megabyte -t fails with "argument list too long".
+	title = truncate(title, desktopLimit)
 	// Piped input (find -print0) may hold NULs, which an argument can't.
 	// A newline keeps the records apart; clean() does the same for other sinks.
 	body := truncate(strings.ReplaceAll(m.Body, "\x00", "\n"), desktopLimit)
