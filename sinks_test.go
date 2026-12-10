@@ -331,6 +331,65 @@ func TestRedirectRejectsHTTPSDowngrade(t *testing.T) {
 	}
 }
 
+func TestRedirectAuthorization(t *testing.T) {
+	tests := []struct {
+		location string
+		wantAuth string
+	}{
+		{"http://ntfy.example.com/v1", "Bearer tk_secret"},
+		{"http://evil.ntfy.example.com/x", ""},
+		{"http://evil.example/x", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.location, func(t *testing.T) {
+			var hits []struct{ host, auth string }
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits = append(hits, struct{ host, auth string }{r.Host, r.Header.Get("Authorization")})
+				if r.Host == "ntfy.example.com" && r.URL.Path == "/" {
+					http.Redirect(w, r, tt.location, http.StatusTemporaryRedirect)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(srv.Close)
+
+			old := httpClient.Transport
+			httpClient.Transport = &http.Transport{
+				DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+					var d net.Dialer
+					return d.DialContext(ctx, network, srv.Listener.Addr().String())
+				},
+			}
+			t.Cleanup(func() { httpClient.Transport = old })
+
+			err := (&Ntfy{Server: "http://ntfy.example.com", Topic: "builds", Token: "tk_secret"}).Send(context.Background(), Message{Body: "hi"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(hits) != 2 {
+				t.Fatalf("requests = %#v, want the original and the redirect", hits)
+			}
+			if hits[0].auth != "Bearer tk_secret" {
+				t.Errorf("first request Authorization = %q", hits[0].auth)
+			}
+			if hits[1].host != hostOf(tt.location) {
+				t.Errorf("redirected to %q, want %q", hits[1].host, hostOf(tt.location))
+			}
+			if hits[1].auth != tt.wantAuth {
+				t.Errorf("redirect Authorization = %q, want %q", hits[1].auth, tt.wantAuth)
+			}
+		})
+	}
+}
+
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Host
+}
+
 func TestRedirectKeepsHTTPS(t *testing.T) {
 	var got []string
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
