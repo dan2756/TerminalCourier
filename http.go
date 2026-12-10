@@ -21,12 +21,15 @@ var httpClient = &http.Client{Timeout: timeout, CheckRedirect: checkRedirect}
 // on https. On a 301, 302 or 303, net/http would follow a POST with a GET
 // that has no body, which loses the message but still gets a 2xx from most
 // servers. A hop from https to http would send the webhook path, and any
-// Authorization token, in cleartext; same-host redirects still copy that
-// header.
+// Authorization token, in cleartext. The token is kept only for the host
+// it was sent to: net/http also copies it to subdomains.
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	// net/http sets Referer to the URL we just called. For a webhook that
 	// URL is the secret, so it must not be forwarded to the next host.
 	req.Header.Del("Referer")
+	if len(via) > 0 && !sameRedirectHost(via[0].URL, req.URL) {
+		req.Header.Del("Authorization")
+	}
 	if via[0].URL != nil && via[0].URL.Scheme == "https" && (req.URL == nil || req.URL.Scheme != "https") {
 		return errors.New("refusing to follow a redirect from https to a non-https URL")
 	}
@@ -37,6 +40,16 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 		return errors.New("stopped after 10 redirects")
 	}
 	return nil
+}
+
+// sameRedirectHost reports whether a and b are the same host. A redirect
+// to another host, including a subdomain, should not receive an
+// Authorization token meant for the original one.
+func sameRedirectHost(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Hostname(), b.Hostname())
 }
 
 // redacted stands in for secrets in --dry-run output.
