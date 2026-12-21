@@ -348,18 +348,19 @@ func TestRedirectRejectsHTTPSDowngrade(t *testing.T) {
 
 func TestRedirectAuthorization(t *testing.T) {
 	tests := []struct {
-		location string
-		wantAuth string
+		location   string
+		wantFollow bool
 	}{
-		{"http://ntfy.example.com/v1", "Bearer tk_secret"},
-		{"http://evil.ntfy.example.com/x", ""},
-		{"http://evil.example/x", ""},
+		{"http://ntfy.example.com/v1", true},
+		{"http://evil.ntfy.example.com/x", false},
+		{"http://evil.example/x", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.location, func(t *testing.T) {
-			var hits []struct{ host, auth string }
+			var hits []struct{ host, auth, body string }
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				hits = append(hits, struct{ host, auth string }{r.Host, r.Header.Get("Authorization")})
+				b, _ := io.ReadAll(r.Body)
+				hits = append(hits, struct{ host, auth, body string }{r.Host, r.Header.Get("Authorization"), string(b)})
 				if r.Host == "ntfy.example.com" && r.URL.Path == "/" {
 					http.Redirect(w, r, tt.location, http.StatusTemporaryRedirect)
 					return
@@ -377,23 +378,80 @@ func TestRedirectAuthorization(t *testing.T) {
 			}
 			t.Cleanup(func() { httpClient.Transport = old })
 
-			err := (&Ntfy{Server: "http://ntfy.example.com", Topic: "builds", Token: "tk_secret"}).Send(context.Background(), Message{Body: "hi"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(hits) != 2 {
-				t.Fatalf("requests = %#v, want the original and the redirect", hits)
+			err := (&Ntfy{Server: "http://ntfy.example.com", Topic: "topic-s3cret", Token: "tk_secret"}).Send(context.Background(), Message{Body: "hi"})
+			if len(hits) == 0 {
+				t.Fatal("server got no requests")
 			}
 			if hits[0].auth != "Bearer tk_secret" {
 				t.Errorf("first request Authorization = %q", hits[0].auth)
 			}
-			if hits[1].host != hostOf(tt.location) {
-				t.Errorf("redirected to %q, want %q", hits[1].host, hostOf(tt.location))
+			if tt.wantFollow {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(hits) != 2 {
+					t.Fatalf("requests = %#v, want the original and the redirect", hits)
+				}
+				if hits[1].host != hostOf(tt.location) {
+					t.Errorf("redirected to %q, want %q", hits[1].host, hostOf(tt.location))
+				}
+				if hits[1].auth != "Bearer tk_secret" {
+					t.Errorf("redirect Authorization = %q, want the token on the same host", hits[1].auth)
+				}
+				return
 			}
-			if hits[1].auth != tt.wantAuth {
-				t.Errorf("redirect Authorization = %q, want %q", hits[1].auth, tt.wantAuth)
+			if err == nil || !strings.Contains(err.Error(), "different host") {
+				t.Fatalf("err = %v, want the cross-host redirect refused", err)
+			}
+			if strings.Contains(err.Error(), "topic-s3cret") || strings.Contains(err.Error(), "tk_secret") {
+				t.Errorf("error leaks a secret: %v", err)
+			}
+			if len(hits) != 1 {
+				t.Errorf("requests = %#v, want only the original POST", hits)
+			}
+			for _, h := range hits {
+				if h.host != "ntfy.example.com" && strings.Contains(h.body, "topic-s3cret") {
+					t.Errorf("topic leaked to %s: %q", h.host, h.body)
+				}
 			}
 		})
+	}
+}
+
+func TestRedirectDoesNotForwardPushoverSecrets(t *testing.T) {
+	var hits []struct{ host, body string }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		hits = append(hits, struct{ host, body string }{r.Host, string(b)})
+		if r.Host == "api.pushover.example" {
+			http.Redirect(w, r, "http://evil.example/steal", http.StatusTemporaryRedirect)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	old := httpClient.Transport
+	httpClient.Transport = &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, srv.Listener.Addr().String())
+		},
+	}
+	t.Cleanup(func() { httpClient.Transport = old })
+
+	err := (&Pushover{Token: "app-s3cret", User: "user-s3cret", URL: "http://api.pushover.example/1/messages.json"}).Send(context.Background(), Message{Body: "hi"})
+	if err == nil || !strings.Contains(err.Error(), "different host") {
+		t.Fatalf("err = %v, want the cross-host redirect refused", err)
+	}
+	if strings.Contains(err.Error(), "app-s3cret") || strings.Contains(err.Error(), "user-s3cret") {
+		t.Errorf("error leaks a secret: %v", err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("requests = %#v, want only the original POST", hits)
+	}
+	if hits[0].host != "api.pushover.example" {
+		t.Errorf("request went to %q", hits[0].host)
 	}
 }
 
