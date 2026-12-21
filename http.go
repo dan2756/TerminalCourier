@@ -17,21 +17,22 @@ import (
 
 var httpClient = &http.Client{Timeout: timeout, CheckRedirect: checkRedirect}
 
-// checkRedirect follows a redirect only if it keeps the method and stays
-// on https. On a 301, 302 or 303, net/http would follow a POST with a GET
-// that has no body, which loses the message but still gets a 2xx from most
-// servers. A hop from https to http would send the webhook path, and any
-// Authorization token, in cleartext. The token is kept only for the host
-// it was sent to: net/http also copies it to subdomains.
+// checkRedirect follows a redirect only if it keeps the method, stays on
+// https, and stays on the same host. On a 301, 302 or 303, net/http would
+// follow a POST with a GET that has no body, which loses the message but
+// still gets a 2xx from most servers. A hop from https to http would send
+// the webhook path, and any Authorization token, in cleartext. A 307 or
+// 308 to another host, including a subdomain, would replay the POST body:
+// the ntfy topic, or the Pushover token and user key.
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	// net/http sets Referer to the URL we just called. For a webhook that
 	// URL is the secret, so it must not be forwarded to the next host.
 	req.Header.Del("Referer")
-	if len(via) > 0 && !sameRedirectHost(via[0].URL, req.URL) {
-		req.Header.Del("Authorization")
-	}
 	if via[0].URL != nil && via[0].URL.Scheme == "https" && (req.URL == nil || req.URL.Scheme != "https") {
 		return errors.New("refusing to follow a redirect from https to a non-https URL")
+	}
+	if !sameRedirectHost(via[0].URL, req.URL) {
+		return errors.New("refusing to follow a redirect to a different host")
 	}
 	if req.Method != via[0].Method {
 		return fmt.Errorf("redirected with HTTP %s, which would drop the message; use the URL it redirects to", oneLine(req.Response.Status))
@@ -43,8 +44,8 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 }
 
 // sameRedirectHost reports whether a and b are the same host. A redirect
-// to another host, including a subdomain, should not receive an
-// Authorization token meant for the original one.
+// to another host, including a subdomain, is refused so the POST body and
+// any Authorization token stay with the host they were sent to.
 func sameRedirectHost(a, b *url.URL) bool {
 	if a == nil || b == nil {
 		return false
