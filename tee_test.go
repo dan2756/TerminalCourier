@@ -18,6 +18,45 @@ import (
 
 const buildLog = "compiling...\n  ok  pkg/a\n  FAIL pkg/b\n\n"
 
+func TestStripANSI(t *testing.T) {
+	tests := map[string]string{
+		"plain":                       "plain",
+		"\x1b[31mFAIL\x1b[0m":         "FAIL",
+		"\x1b[1;31merror\x1b[0m here": "error here",
+		"ok \x1b[32m✓\x1b[0m":         "ok ✓",
+		"\x1b]0;title\x07hello":       "hello",
+		"\x1b]0;title\x1b\\hello":     "hello",
+		"\x1b(Bplain":                 "plain",
+		"keep\x1b[31":                 "keep",
+		"":                            "",
+	}
+	for in, want := range tests {
+		if got := stripANSI(in); got != want {
+			t.Errorf("stripANSI(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRunTeeKeepsANSIOnStdout(t *testing.T) {
+	coloured := "\x1b[31mFAIL\x1b[0m pkg/a\n"
+	slack := newCapture(t, http.StatusOK, "ok")
+	env := envMap(map[string]string{"NOTIFY_SLACK_WEBHOOK": slack.URL})
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--tee"}, strings.NewReader(coloured), &stdout, &stderr, env); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, stderr.String())
+	}
+	if stdout.String() != coloured {
+		t.Errorf("stdout = %q, want stdin unchanged", stdout.String())
+	}
+	var got slackMessage
+	if err := json.Unmarshal(slack.body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Text != "FAIL pkg/a" {
+		t.Errorf("sent %q, want ANSI stripped", got.Text)
+	}
+}
+
 func TestRunTee(t *testing.T) {
 	tests := []struct {
 		name string

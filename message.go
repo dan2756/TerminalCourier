@@ -95,11 +95,67 @@ func readMessage(args []string, stdin io.Reader, tee io.Writer) (string, error) 
 // UTF-8 so services don't reject the payload. NUL bytes, as from find
 // -print0, are turned into newlines: a desktop notifier can't take them in
 // an argument, and gluing the records together would hide where each ended.
+// ANSI colour and cursor sequences are removed so a notification of
+// coloured make or test output stays readable.
 func clean(s string) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	s = strings.ReplaceAll(s, "\x00", "\n")
+	s = stripANSI(s)
 	s = strings.TrimRight(s, " \t\r\n")
 	return strings.TrimLeft(s, "\r\n")
+}
+
+// stripANSI removes ANSI escape sequences: CSI (colours, cursor motion),
+// OSC (window titles), charset selects, and other ESC-prefixed commands.
+func stripANSI(s string) string {
+	if !strings.ContainsRune(s, 0x1b) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] != 0x1b {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		i++
+		if i >= len(s) {
+			break
+		}
+		switch s[i] {
+		case '[': // CSI: ESC [ ... final byte
+			i++
+			for i < len(s) {
+				c := s[i]
+				i++
+				if c >= 0x40 && c <= 0x7e {
+					break
+				}
+			}
+		case ']': // OSC: ESC ] ... BEL or ST
+			i++
+			for i < len(s) {
+				if s[i] == 0x07 {
+					i++
+					break
+				}
+				if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
+					i += 2
+					break
+				}
+				i++
+			}
+		case '(', ')', '*', '+': // charset: ESC ( B
+			i++
+			if i < len(s) {
+				i++
+			}
+		default:
+			i++
+		}
+	}
+	return b.String()
 }
 
 // passThrough copies everything to w until a write fails, say because the
