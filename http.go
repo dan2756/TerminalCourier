@@ -18,12 +18,13 @@ import (
 var httpClient = &http.Client{Timeout: timeout, CheckRedirect: checkRedirect}
 
 // checkRedirect follows a redirect only if it keeps the method, stays on
-// https, and stays on the same host. On a 301, 302 or 303, net/http would
-// follow a POST with a GET that has no body, which loses the message but
-// still gets a 2xx from most servers. A hop from https to http would send
-// the webhook path, and any Authorization token, in cleartext. A 307 or
-// 308 to another host, including a subdomain, would replay the POST body:
-// the ntfy topic, or the Pushover token and user key.
+// https, and stays on the same host and port. On a 301, 302 or 303, net/http
+// would follow a POST with a GET that has no body, which loses the message
+// but still gets a 2xx from most servers. A hop from https to http would
+// send the webhook path, and any Authorization token, in cleartext. A 307
+// or 308 to another host, including a subdomain, or to another port on the
+// same host, would replay the POST body: the ntfy topic, or the Pushover
+// token and user key.
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	// net/http sets Referer to the URL we just called. For a webhook that
 	// URL is the secret, so it must not be forwarded to the next host.
@@ -43,14 +44,37 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// sameRedirectHost reports whether a and b are the same host. A redirect
-// to another host, including a subdomain, is refused so the POST body and
-// any Authorization token stay with the host they were sent to.
+// sameRedirectHost reports whether a and b are the same host and port. A
+// redirect to another host, including a subdomain, or to another port on
+// the same host, is refused so the POST body and any Authorization token
+// stay with the service they were sent to. The usual http-to-https upgrade
+// from port 80 to 443 is allowed.
 func sameRedirectHost(a, b *url.URL) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	return strings.EqualFold(a.Hostname(), b.Hostname())
+	if !strings.EqualFold(a.Hostname(), b.Hostname()) {
+		return false
+	}
+	if redirectPort(a) == redirectPort(b) {
+		return true
+	}
+	return strings.EqualFold(a.Scheme, "http") && strings.EqualFold(b.Scheme, "https") &&
+		redirectPort(a) == "80" && redirectPort(b) == "443"
+}
+
+// redirectPort returns the URL's port, or the default for its scheme.
+func redirectPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }
 
 // redacted stands in for secrets in --dry-run output.

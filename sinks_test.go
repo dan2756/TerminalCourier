@@ -418,6 +418,66 @@ func TestRedirectAuthorization(t *testing.T) {
 	}
 }
 
+func TestSameRedirectHost(t *testing.T) {
+	parse := func(raw string) *url.URL {
+		t.Helper()
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	tests := []struct {
+		a, b string
+		want bool
+	}{
+		{"https://ntfy.example.com/a", "https://ntfy.example.com/b", true},
+		{"https://ntfy.example.com/a", "https://ntfy.example.com:443/b", true},
+		{"http://ntfy.example.com/a", "http://ntfy.example.com:80/b", true},
+		{"http://ntfy.example.com/a", "https://ntfy.example.com/b", true},
+		{"http://ntfy.example.com:8080/a", "https://ntfy.example.com:8080/b", true},
+		{"https://ntfy.example.com/a", "https://ntfy.example.com:8443/b", false},
+		{"http://127.0.0.1:1/a", "http://127.0.0.1:2/b", false},
+		{"http://ntfy.example.com:8080/a", "https://ntfy.example.com/b", false},
+		{"https://ntfy.example.com/a", "https://evil.example.com/b", false},
+	}
+	for _, tt := range tests {
+		if got := sameRedirectHost(parse(tt.a), parse(tt.b)); got != tt.want {
+			t.Errorf("sameRedirectHost(%q, %q) = %v, want %v", tt.a, tt.b, got, tt.want)
+		}
+	}
+	if sameRedirectHost(nil, parse("https://ntfy.example.com")) {
+		t.Error("nil URL should not match")
+	}
+}
+
+func TestRedirectRejectsDifferentPort(t *testing.T) {
+	var stolen []string
+	dest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		stolen = append(stolen, r.Header.Get("Authorization")+" "+string(b))
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(dest.Close)
+
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		http.Redirect(w, r, dest.URL+"/stolen", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(src.Close)
+
+	err := (&Ntfy{Server: src.URL, Topic: "topic-s3cret", Token: "tk_secret"}).Send(context.Background(), Message{Body: "hi"})
+	if err == nil || !strings.Contains(err.Error(), "different host") {
+		t.Fatalf("err = %v, want the cross-port redirect refused", err)
+	}
+	if strings.Contains(err.Error(), "topic-s3cret") || strings.Contains(err.Error(), "tk_secret") {
+		t.Errorf("error leaks a secret: %v", err)
+	}
+	if len(stolen) != 0 {
+		t.Errorf("other port got %q, want no request", stolen)
+	}
+}
+
 func TestRedirectDoesNotForwardPushoverSecrets(t *testing.T) {
 	var hits []struct{ host, body string }
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
