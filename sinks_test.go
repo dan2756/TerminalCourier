@@ -170,6 +170,36 @@ func TestPriorityMapping(t *testing.T) {
 	}
 }
 
+func TestCheckHTTPURL(t *testing.T) {
+	ok := []string{
+		"https://hooks.slack.com/services/T0/B0/X",
+		"http://127.0.0.1:8080/hook",
+		"HTTPS://ntfy.example.com",
+	}
+	for _, raw := range ok {
+		if err := checkHTTPURL(raw, "slack_webhook"); err != nil {
+			t.Errorf("checkHTTPURL(%q): %v", raw, err)
+		}
+	}
+	bad := []string{
+		"",
+		"not-a-url",
+		"hooks.slack.com/services/T0/B0/s3cret",
+		"ftp://example.com/x",
+		"file:///etc/passwd",
+		"http://",
+	}
+	for _, raw := range bad {
+		err := checkHTTPURL(raw, "slack_webhook")
+		if err == nil || err.Error() != "slack_webhook must be an http or https URL" {
+			t.Errorf("checkHTTPURL(%q) = %v", raw, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("error leaks the webhook: %v", err)
+		}
+	}
+}
+
 func TestOneLine(t *testing.T) {
 	tests := map[string]string{
 		"plain":               "plain",
