@@ -142,9 +142,12 @@ Pipe through `tail` to send the end of a long log rather than its start.
 ### Formatting
 
 The title is shown as a bold first line on Slack and Discord and as the
-notification title elsewhere. On Slack, `&`, `<` and `>` are escaped so
-command output shows up as is rather than as links or mentions; on
-Discord, `@everyone` and other mentions in the output never ping anyone.
+notification title elsewhere. ANSI colour and cursor sequences are
+stripped from the title and the message so coloured `make` or test
+output stays readable; `--tee` still copies stdin unchanged. On Slack,
+`&`, `<` and `>` are escaped so command output shows up as is rather
+than as links or mentions; on Discord, `@everyone` and other mentions
+in the output never ping anyone.
 
 ## Desktop notifications
 

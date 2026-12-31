@@ -93,6 +93,8 @@ func TestReadMessage(t *testing.T) {
 		{"trims blank lines", nil, "\n\n  indented\n\n\n", "  indented"},
 		{"invalid utf-8", nil, "bad \xff byte", "bad \uFFFD byte"},
 		{"nul separates records", nil, "src/a\x00src/b\x00", "src/a\nsrc/b"},
+		{"strips ansi colour", nil, "\x1b[31mFAIL\x1b[0m pkg/a\n", "FAIL pkg/a"},
+		{"strips ansi osc title", nil, "\x1b]0;make\x07done\n", "done"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -171,6 +173,19 @@ func TestRunSlack(t *testing.T) {
 	}
 	if want := "*CI*\ntests &lt;passed&gt; &amp; done"; got.Text != want {
 		t.Errorf("text = %q, want %q", got.Text, want)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"-t", "\x1b[31mCI\x1b[0m"}, strings.NewReader("\x1b[32mok\x1b[0m\n"), &stdout, &stderr, env)
+	if code != 0 {
+		t.Fatalf("ansi: exit %d, stderr: %s", code, stderr.String())
+	}
+	if err := json.Unmarshal(srv.body, &got); err != nil {
+		t.Fatalf("bad json %q: %v", srv.body, err)
+	}
+	if want := "*CI*\nok"; got.Text != want {
+		t.Errorf("ansi text = %q, want %q", got.Text, want)
 	}
 }
 

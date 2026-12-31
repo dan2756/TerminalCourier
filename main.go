@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -211,7 +212,7 @@ func (a *app) run(args []string) int {
 		return 2
 	}
 
-	msg := Message{Title: title, Body: body, Priority: prio}
+	msg := Message{Title: stripANSI(strings.ToValidUTF8(title, "\uFFFD")), Body: body, Priority: prio}
 	if dryRun {
 		return preview(stdout, stderr, sinks, msg)
 	}
