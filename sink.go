@@ -51,17 +51,27 @@ func (c config) newSink(name string, desktop *Desktop) (Sink, error) {
 		server := c["ntfy_server"]
 		if server == "" {
 			server = defaultNtfyServer
+		} else if err := checkHTTPURL(server, "ntfy_server"); err != nil {
+			return nil, err
 		}
 		return &Ntfy{Server: server, Topic: c["ntfy_topic"], Token: c["ntfy_token"]}, nil
 	case "pushover":
 		endpoint := c["pushover_url"]
 		if endpoint == "" {
 			endpoint = defaultPushoverURL
+		} else if err := checkHTTPURL(endpoint, "pushover_url"); err != nil {
+			return nil, err
 		}
 		return &Pushover{Token: c["pushover_token"], User: c["pushover_user"], URL: endpoint}, nil
 	case "slack":
+		if err := checkHTTPURL(c["slack_webhook"], "slack_webhook"); err != nil {
+			return nil, err
+		}
 		return &Slack{Webhook: c["slack_webhook"]}, nil
 	case "discord":
+		if err := checkHTTPURL(c["discord_webhook"], "discord_webhook"); err != nil {
+			return nil, err
+		}
 		return &Discord{Webhook: c["discord_webhook"]}, nil
 	case "mac", "desktop":
 		return desktop, nil

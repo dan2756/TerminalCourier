@@ -182,6 +182,20 @@ func scrubURL(err error) error {
 	return fmt.Errorf("%s %s: %w", ue.Op, redactURL(ue.URL), ue.Err)
 }
 
+// checkHTTPURL reports whether raw is an absolute http or https URL.
+// The URL itself is left out of the error: for a webhook it is the secret.
+func checkHTTPURL(raw, what string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("%s must be an http or https URL", what)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return nil
+	}
+	return fmt.Errorf("%s must be an http or https URL", what)
+}
+
 // redactURL keeps only the scheme and host of a webhook URL, since the
 // rest of it is the secret.
 func redactURL(raw string) string {

@@ -274,6 +274,38 @@ func TestRunSinkErrors(t *testing.T) {
 	}
 }
 
+func TestRunRejectsNonHTTPURLs(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		args []string
+		want string
+	}{
+		{"slack missing scheme", map[string]string{"NOTIFY_SLACK_WEBHOOK": "hooks.slack.com/services/T0/B0/s3cret"}, []string{"--slack", "hi"}, "slack_webhook must be an http or https URL"},
+		{"slack ftp", map[string]string{"NOTIFY_SLACK_WEBHOOK": "ftp://hooks.slack.com/services/T0/B0/s3cret"}, []string{"-n", "--slack", "hi"}, "slack_webhook must be an http or https URL"},
+		{"discord not a url", map[string]string{"NOTIFY_DISCORD_WEBHOOK": "not-a-url"}, []string{"--discord", "hi"}, "discord_webhook must be an http or https URL"},
+		{"ntfy server missing scheme", map[string]string{"NOTIFY_NTFY_TOPIC": "builds", "NOTIFY_NTFY_SERVER": "ntfy.example.com"}, []string{"--ntfy", "hi"}, "ntfy_server must be an http or https URL"},
+		{"pushover url missing scheme", map[string]string{"NOTIFY_PUSHOVER_TOKEN": "app", "NOTIFY_PUSHOVER_USER": "user", "NOTIFY_PUSHOVER_URL": "api.pushover.net/1/messages.json"}, []string{"--pushover", "hi"}, "pushover_url must be an http or https URL"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := run(tt.args, nil, &stdout, &stderr, envMap(tt.env)); code != 2 {
+				t.Fatalf("exit %d, want 2; stderr %q", code, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tt.want) {
+				t.Errorf("stderr %q, want %q", stderr.String(), tt.want)
+			}
+			if strings.Contains(stderr.String(), "s3cret") {
+				t.Errorf("stderr leaks the webhook: %q", stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("stdout %q, want no dry-run output", stdout.String())
+			}
+		})
+	}
+}
+
 func TestRunUsage(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"--help"}, nil, &stdout, &stderr, envMap(nil)); code != 0 {
